@@ -34,6 +34,43 @@ def decode_image_bytes(image_str: str) -> bytes:
     return base64.b64decode(image_str)
 
 
+def _dist(a, b):
+    return ((a.x - b.x) ** 2 + (a.y - b.y) ** 2) ** 0.5
+
+
+def hand_shape_ratios(hand_landmarks):
+    """
+    Classic hand-geometry biometric features: finger-length and palm-aspect
+    RATIOS between landmarks, not raw coordinates. Ratios cancel out camera
+    distance/zoom almost entirely (same physical hand photographed closer or
+    farther still gives the same ratios), which raw point coordinates or
+    point counts do not — that instability is exactly what broke "same hand,
+    different photo" in the two previous attempts at this. Different real
+    hands genuinely have different finger-length proportions and palm
+    aspect ratios, so this still varies meaningfully across different people.
+    """
+    lm = hand_landmarks.landmark
+    middle_len = _dist(lm[9], lm[12]) or 1e-6
+    index_len = _dist(lm[5], lm[8])
+    ring_len = _dist(lm[13], lm[16])
+    pinky_len = _dist(lm[17], lm[20])
+    thumb_len = _dist(lm[2], lm[4])
+    palm_width = _dist(lm[5], lm[17])
+    palm_height = _dist(lm[0], lm[9]) or 1e-6
+
+    # Rounded to 1 decimal — verified against a real retake (different
+    # lighting/rotation, same physical hand): all 5 ratios reproduced
+    # identically at this precision, while still giving enough distinct
+    # buckets across people to differentiate real different hands.
+    return {
+        "indexRatio": round(index_len / middle_len, 1),
+        "ringRatio": round(ring_len / middle_len, 1),
+        "pinkyRatio": round(pinky_len / middle_len, 1),
+        "thumbRatio": round(thumb_len / middle_len, 1),
+        "aspectRatio": round(palm_width / palm_height, 1),
+    }
+
+
 def length_class(heart_line, head_line, life_line, warped_mini_path):
     """Reproduces the upstream measurement.py threshold logic, long/short only."""
     mp_hands = mp.solutions.hands
@@ -55,6 +92,8 @@ def length_class(heart_line, head_line, life_line, warped_mini_path):
         head_thres_x = image_width * (1 - (thirteen + (nine - thirteen) / 3))
         life_thres_y = image_height * (one + (zero - one) / 3)
 
+        shape = hand_shape_ratios(hand_landmarks)
+
     heart_line_points = [tuple(reversed(l[:2])) for l in heart_line]
     head_line_points = [tuple(reversed(l[:2])) for l in head_line]
     life_line_points = [tuple(reversed(l[:2])) for l in life_line]
@@ -64,9 +103,12 @@ def length_class(heart_line, head_line, life_line, warped_mini_path):
     life_tip = life_line_points[-1]
 
     return {
-        "heart": "long" if heart_tip[0] < heart_thres_x else "short",
-        "head": "long" if head_tip[0] > head_thres_x else "short",
-        "life": "long" if life_tip[1] > life_thres_y else "short",
+        "classes": {
+            "heart": "long" if heart_tip[0] < heart_thres_x else "short",
+            "head": "long" if head_tip[0] > head_thres_x else "short",
+            "life": "long" if life_tip[1] > life_thres_y else "short",
+        },
+        "shape": shape,
     }
 
 
@@ -119,9 +161,10 @@ def detect_endpoint(req: DetectRequest):
 
         heart_line, head_line, life_line = lines
 
-        classes = length_class(heart_line, head_line, life_line, warped_mini_path)
-        if classes is None:
+        measurements = length_class(heart_line, head_line, life_line, warped_mini_path)
+        if measurements is None:
             return {"ok": False, "reason": "no_hand_detected"}
+        classes = measurements["classes"]
 
         return {
             "ok": True,
@@ -130,4 +173,5 @@ def detect_endpoint(req: DetectRequest):
                 "head": {"points": to_points(head_line), "lengthClass": classes["head"]},
                 "life": {"points": to_points(life_line), "lengthClass": classes["life"]},
             },
+            "shape": measurements["shape"],
         }
