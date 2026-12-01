@@ -48,26 +48,33 @@ def hand_shape_ratios(hand_landmarks):
     different photo" in the two previous attempts at this. Different real
     hands genuinely have different finger-length proportions and palm
     aspect ratios, so this still varies meaningfully across different people.
+
+    thumbRatio was dropped entirely: measured across 4 real retakes of one
+    physical hand (same sitting, seconds apart), it swung by up to 0.197 —
+    as large as the typical difference between two DIFFERENT people's hands
+    — making it pure noise rather than signal. ringRatio/aspectRatio are
+    real but noisier than index/pinky, so they round to a wider step than
+    before; this was picked from the same real-retake measurements (the
+    old 1-decimal rounding put ring/aspect in different buckets for 2 of 4
+    photos of the same hand — a confirmed live "same hand, different
+    result" bug, not just theoretical).
     """
     lm = hand_landmarks.landmark
     middle_len = _dist(lm[9], lm[12]) or 1e-6
     index_len = _dist(lm[5], lm[8])
     ring_len = _dist(lm[13], lm[16])
     pinky_len = _dist(lm[17], lm[20])
-    thumb_len = _dist(lm[2], lm[4])
     palm_width = _dist(lm[5], lm[17])
     palm_height = _dist(lm[0], lm[9]) or 1e-6
 
-    # Rounded to 1 decimal — verified against a real retake (different
-    # lighting/rotation, same physical hand): all 5 ratios reproduced
-    # identically at this precision, while still giving enough distinct
-    # buckets across people to differentiate real different hands.
+    def round_to(value, step):
+        return round(value / step) * step
+
     return {
         "indexRatio": round(index_len / middle_len, 1),
-        "ringRatio": round(ring_len / middle_len, 1),
+        "ringRatio": round_to(ring_len / middle_len, 0.15),
         "pinkyRatio": round(pinky_len / middle_len, 1),
-        "thumbRatio": round(thumb_len / middle_len, 1),
-        "aspectRatio": round(palm_width / palm_height, 1),
+        "aspectRatio": round_to(palm_width / palm_height, 0.2),
     }
 
 
