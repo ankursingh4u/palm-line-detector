@@ -4,3 +4,15 @@ __pycache__
 *.pyc
 *.json
 uvicorn.log
+
+# Ad-hoc debug/scratch scripts and dumps dropped in the repo root — never
+# meant to be committed (some have contained secrets/PII; a prior
+# `git add -A` swept them in by mistake). Real source lives under app/,
+# which these root-scoped (leading-slash) patterns don't touch.
+/*.txt
+/*.png
+/*.jpg
+/*.jpeg
+/*.py
+/*.js
+/*.sh
