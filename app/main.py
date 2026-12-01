@@ -78,6 +78,33 @@ def hand_shape_ratios(hand_landmarks):
     }
 
 
+def shape_from_raw_image(image_path):
+    """
+    Computes hand-shape ratios from MediaPipe landmarks detected on the
+    ORIGINAL uploaded photo — deliberately NOT the warped/rectified/
+    resized-to-256px image used for line tracing below. That warp pipeline
+    (perspective correction + crop + resize) was found to introduce its own
+    retake-to-retake instability on top of camera noise: measured against 2
+    real retake pairs of the same physical hand, shape computed on the
+    warped image flipped buckets for fields that were stable when measured
+    directly on the raw photo. Keeping this fully separate from line-trace
+    warping avoids inheriting that extra noise source.
+    """
+    mp_hands = mp.solutions.hands
+    image = cv2.imread(image_path)
+    if image is None:
+        return None
+    h, w = image.shape[:2]
+    scale = 960 / max(h, w)
+    if scale < 1:
+        image = cv2.resize(image, (int(w * scale), int(h * scale)))
+    with mp_hands.Hands(static_image_mode=True, max_num_hands=1, min_detection_confidence=0.3) as hands:
+        results = hands.process(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        if not results.multi_hand_landmarks:
+            return None
+        return hand_shape_ratios(results.multi_hand_landmarks[0])
+
+
 def length_class(heart_line, head_line, life_line, warped_mini_path):
     """Reproduces the upstream measurement.py threshold logic, long/short only."""
     mp_hands = mp.solutions.hands
@@ -99,8 +126,6 @@ def length_class(heart_line, head_line, life_line, warped_mini_path):
         head_thres_x = image_width * (1 - (thirteen + (nine - thirteen) / 3))
         life_thres_y = image_height * (one + (zero - one) / 3)
 
-        shape = hand_shape_ratios(hand_landmarks)
-
     heart_line_points = [tuple(reversed(l[:2])) for l in heart_line]
     head_line_points = [tuple(reversed(l[:2])) for l in head_line]
     life_line_points = [tuple(reversed(l[:2])) for l in life_line]
@@ -115,7 +140,6 @@ def length_class(heart_line, head_line, life_line, warped_mini_path):
             "head": "long" if head_tip[0] > head_thres_x else "short",
             "life": "long" if life_tip[1] > life_thres_y else "short",
         },
-        "shape": shape,
     }
 
 
@@ -142,6 +166,10 @@ def detect_endpoint(req: DetectRequest):
 
         if cv2.imread(input_path) is None:
             return {"ok": False, "reason": "invalid_image"}
+
+        # Computed from the raw photo, independent of the warp pipeline below
+        # (see shape_from_raw_image's docstring for why these are kept separate).
+        shape = shape_from_raw_image(input_path)
 
         warped_path = os.path.join(d, "warped.jpg")
         warp_result = warp(input_path, warped_path)
@@ -180,5 +208,5 @@ def detect_endpoint(req: DetectRequest):
                 "head": {"points": to_points(head_line), "lengthClass": classes["head"]},
                 "life": {"points": to_points(life_line), "lengthClass": classes["life"]},
             },
-            "shape": measurements["shape"],
+            "shape": shape,
         }
